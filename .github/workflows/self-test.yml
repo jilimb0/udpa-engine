@@ -26,6 +26,9 @@ jobs:
           test -s udpa-zk-passport.json
           test -s architecture-diff.json
 
+      - name: Run unit smoke tests
+        run: node --test tests/action.test.mjs
+
       - name: Archive passport
         uses: actions/upload-artifact@v4
         if: hashFiles('udpa-zk-passport.json') != ''
