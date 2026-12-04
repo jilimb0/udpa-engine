@@ -46,7 +46,7 @@ jobs:
         uses: jilimb0/udpa-engine@v1
         with:
           target-path: '.'
-          min-score: '0'
+          min-score: '101'
           stage: 'MVP'
           fail-on-breach: 'true'
 
