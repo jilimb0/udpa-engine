@@ -13,16 +13,21 @@ by tag — nothing needs to be vendored into each repository:
     stage: 'Scale'
     sarif-output: 'udpa-audit.sarif'
     passport-output: 'udpa-zk-passport.json'
+    passport-signing-key: ${{ secrets.GAVEL_PASSPORT_SIGNING_KEY }}
     architecture-diff-output: 'architecture-diff.json'
 ```
 
 Outputs: `sarif-file`, `passport-file`, `architecture-diff-file`, `score`.
 
+`passport-signing-key` is optional. Without it, the quality gate still runs but
+does not issue a passport; `passport-file` is empty. Pass the issuer key only
+from a repository or organization secret.
+
 ### Advisory mode
 
 By default a score below `min-purity` fails the step. Set `fail-on-breach: 'false'`
 to finish successfully with a `::warning::` annotation, a job-summary line and the
-SARIF/passport artifacts instead — useful while a project is below the target score:
+SARIF and optional passport artifacts instead — useful while a project is below the target score:
 
 ```yaml
 - uses: jilimb0/udpa-engine@v1
@@ -68,6 +73,9 @@ Rebuild the self-contained CLI bundle in the private `gavel` repository and copy
 pnpm build:udpa-engine
 cp dist/bin/gavel-engine.cjs ../udpa-engine/engine/gavel-engine.cjs
 ```
+
+Record the source in `engine/BUILD_INFO.json`: `gavelCommit` (the `gavel` commit the bundle was built from,
+`null` if unknown) and `sha256` of the bundle. The tests fail when the hash does not match.
 
 Then commit, push, and update the `v1` tag:
 

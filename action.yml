@@ -30,6 +30,10 @@ inputs:
     description: 'Output file path for Ed25519 + SHA-256 Merkle Zero-Knowledge Passport'
     required: false
     default: 'udpa-zk-passport.json'
+  passport-signing-key:
+    description: 'Optional Ed25519 issuer key (PKCS#8 DER, base64) from a repository secret. Without it no passport is issued; the quality gate still runs.'
+    required: false
+    default: ''
   architecture-diff-output:
     description: 'Output file path for deterministic architecture diff JSON'
     required: false
@@ -44,7 +48,7 @@ outputs:
     description: 'Path to generated OASIS SARIF 2.1.0 file'
     value: ${{ steps.udpa-gate.outputs.sarif-file }}
   passport-file:
-    description: 'Path to generated Ed25519 Zero-Knowledge Passport'
+    description: 'Path to generated Ed25519 Zero-Knowledge Passport (empty when no issuer key is set)'
     value: ${{ steps.udpa-gate.outputs.passport-file }}
   architecture-diff-file:
     description: 'Path to generated deterministic architecture diff JSON'
@@ -57,34 +61,67 @@ runs:
   using: 'composite'
   steps:
     - name: Setup Node.js 22
-      uses: actions/setup-node@39370e3970a6d050c480ffad7ff0ed4d3fdee5af # v4.1.0
+      uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
       with:
         node-version: '22'
 
     - name: Execute UDPA Covenant Gate, SARIF 2.1.0 & Ed25519 ZK Seal
       id: udpa-gate
       shell: bash
+      # Inputs reach the script as data. Never put a workflow expression inside `run`: it is expanded before bash parses it.
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_TARGET_PATH: ${{ inputs.target-path }}
+        INPUT_MIN_PURITY: ${{ inputs.min-purity }}
+        INPUT_MIN_SCORE: ${{ inputs.min-score }}
+        INPUT_STAGE: ${{ inputs.stage }}
+        INPUT_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+        INPUT_PASSPORT_OUTPUT: ${{ inputs.passport-output }}
+        INPUT_PASSPORT_SIGNING_KEY: ${{ inputs.passport-signing-key }}
+        INPUT_ARCHITECTURE_DIFF_OUTPUT: ${{ inputs.architecture-diff-output }}
+        INPUT_FAIL_ON_BREACH: ${{ inputs.fail-on-breach }}
       run: |
         set +e
 
-        MIN_PURITY="${{ inputs.min-purity }}"
+        for OUTPUT_PATH in "$INPUT_SARIF_OUTPUT" "$INPUT_PASSPORT_OUTPUT" "$INPUT_ARCHITECTURE_DIFF_OUTPUT"; do
+          case "$OUTPUT_PATH" in
+            *$'\n'* | *$'\r'*)
+              echo "::error title=UDPA gate::Output paths must be a single line."
+              exit 2
+              ;;
+          esac
+        done
+
+        MIN_PURITY="$INPUT_MIN_PURITY"
         if [ -z "${MIN_PURITY// /}" ] || [ "$MIN_PURITY" = "80" ]; then
-          ALIAS="${{ inputs.min-score }}"
+          ALIAS="$INPUT_MIN_SCORE"
           if [ -n "${ALIAS// /}" ] && [ "$ALIAS" != "80" ]; then
             MIN_PURITY="$ALIAS"
           fi
         fi
-
-        ENGINE="${{ github.action_path }}/engine/gavel-engine.cjs"
-        chmod +x "$ENGINE"
-
-        node "$ENGINE" seal "${{ inputs.target-path }}" --stage "${{ inputs.stage }}" --out "${{ inputs.passport-output }}"
-        SEAL_STATUS=$?
-        if [ "$SEAL_STATUS" -ne 0 ]; then
-          exit "$SEAL_STATUS"
+        MIN_PURITY="${MIN_PURITY//[[:space:]]/}"
+        MIN_PURITY="${MIN_PURITY:-80}"
+        if ! [[ "$MIN_PURITY" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+          echo "::error title=UDPA gate::min-purity / min-score must be a number."
+          exit 2
         fi
 
-        node "$ENGINE" floorplan-diff "${{ inputs.target-path }}" --out "${{ inputs.architecture-diff-output }}"
+        ENGINE="$ACTION_PATH/engine/gavel-engine.cjs"
+        chmod +x "$ENGINE"
+
+        if [ -n "$INPUT_PASSPORT_SIGNING_KEY" ]; then
+          GAVEL_PASSPORT_SIGNING_KEY="$INPUT_PASSPORT_SIGNING_KEY" node "$ENGINE" seal "$INPUT_TARGET_PATH" --stage "$INPUT_STAGE" --out "$INPUT_PASSPORT_OUTPUT"
+          SEAL_STATUS=$?
+          if [ "$SEAL_STATUS" -ne 0 ]; then
+            exit "$SEAL_STATUS"
+          fi
+          echo "passport-file=$INPUT_PASSPORT_OUTPUT" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning title=UDPA passport not issued::Set the passport-signing-key input to issue a signed passport."
+        fi
+        unset INPUT_PASSPORT_SIGNING_KEY
+
+        node "$ENGINE" floorplan-diff "$INPUT_TARGET_PATH" --out "$INPUT_ARCHITECTURE_DIFF_OUTPUT"
         DIFF_STATUS=$?
         if [ "$DIFF_STATUS" -ne 0 ]; then
           echo "::warning title=UDPA floorplan-diff::Architecture diff export exited with status $DIFF_STATUS"
@@ -92,7 +129,7 @@ runs:
 
         GATE_LOG="$(mktemp)"
         CLEAN_LOG="$(mktemp)"
-        node "$ENGINE" underwrite "${{ inputs.target-path }}" --stage "${{ inputs.stage }}" --min-purity "$MIN_PURITY" --sarif-out "${{ inputs.sarif-output }}" | tee "$GATE_LOG"
+        node "$ENGINE" underwrite "$INPUT_TARGET_PATH" --stage "$INPUT_STAGE" --min-purity "$MIN_PURITY" --sarif-out "$INPUT_SARIF_OUTPUT" | tee "$GATE_LOG"
         GATE_STATUS=${PIPESTATUS[0]}
 
         ESC="$(printf '\033')"
@@ -103,14 +140,13 @@ runs:
         fi
 
         if [ "$GATE_STATUS" -ne 0 ]; then
-          if [ "${{ inputs.fail-on-breach }}" != "true" ] && [ -s "${{ inputs.sarif-output }}" ]; then
+          if [ "$INPUT_FAIL_ON_BREACH" != "true" ] && [ -s "$INPUT_SARIF_OUTPUT" ]; then
             echo "::warning title=UDPA gate::Purity score ${SCORE:-below threshold}/100, required $MIN_PURITY — advisory mode, not failing the job."
           else
             exit "$GATE_STATUS"
           fi
         fi
 
-        echo "sarif-file=${{ inputs.sarif-output }}" >> "$GITHUB_OUTPUT"
-        echo "passport-file=${{ inputs.passport-output }}" >> "$GITHUB_OUTPUT"
-        echo "architecture-diff-file=${{ inputs.architecture-diff-output }}" >> "$GITHUB_OUTPUT"
+        echo "sarif-file=$INPUT_SARIF_OUTPUT" >> "$GITHUB_OUTPUT"
+        echo "architecture-diff-file=$INPUT_ARCHITECTURE_DIFF_OUTPUT" >> "$GITHUB_OUTPUT"
         echo "score=$SCORE" >> "$GITHUB_OUTPUT"

@@ -22,6 +22,8 @@ Consumer `udpa-gate` workflows once pointed at a local `services-and-apps/udpa-e
 - **MUST:** Keep the engine as a single bundled file built from `gavel`; do not hand-edit it.
 - **MUST:** Keep `fail-on-breach` default `true`; advisory mode is opt-in per consumer.
 - **MUST:** Preserve existing input names and outputs within `v1`.
+- **MUST:** Treat `passport-signing-key` as optional secret input; issue a passport only when supplied, and keep the quality gate running without it.
+- **MUST:** Pass secret inputs via the step environment and scope the signing key to passport issuance only.
 - **MUST NOT:** Never vendor `engine/` into consumer repositories.
 - **MUST NOT:** Never push tags or commits automatically; releases require owner approval.
 
