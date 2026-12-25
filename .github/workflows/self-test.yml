@@ -23,19 +23,12 @@ jobs:
       - name: Verify artifacts were produced
         run: |
           test -s udpa-audit.sarif
-          test -s udpa-zk-passport.json
           test -s architecture-diff.json
+          # No signing key is passed above, so no passport may be issued
+          test ! -e udpa-zk-passport.json
 
       - name: Run unit smoke tests
         run: node --test tests/*.test.mjs
-
-      - name: Archive passport
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: hashFiles('udpa-zk-passport.json') != ''
-        with:
-          name: self-test-passport
-          path: udpa-zk-passport.json
-          if-no-files-found: ignore
 
   enforce:
     runs-on: ubuntu-latest
